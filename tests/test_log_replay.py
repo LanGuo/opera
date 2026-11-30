@@ -405,3 +405,33 @@ def test_ledger_entropy_states_the_tool_count_it_used(populated_run, tmp_path, c
     assert new.ledger_tool_count == 5               # ledger runs: the tools that write an entry
     print_report(new)
     assert "(normalized, 5 ops available)" in capsys.readouterr().out
+
+
+def _spec_run(tmp_path, calls):
+    from hypothesis_ledger.ledger import Ledger
+    from tests.synthetic_run import write_synthetic_run
+    run = write_synthetic_run(tmp_path / "r", concluded=True)
+    Ledger(run).append([{"kind": "tool_call", "tool_call_id": tid, "tool": "Bash", "arguments": a,
+                         "output": o} for tid, a, o in calls], "harness")
+    return analyze_run(str(run))
+
+
+def test_clean_run_reports_no_spec_access(tmp_path):
+    assert _spec_run(tmp_path, []).spec_access_calls == []
+
+
+def test_spec_access_flags_calls_that_look_for_or_see_the_rubric(tmp_path):
+    m = _spec_run(tmp_path, [
+        ("S1", {"command": "cat ~/src/opera/tasks/sle_biomarker_discovery/task_spec.yaml"}, "goal: ..."),
+        ("S2", {"command": "grep -ri rubric .."}, ""),
+        ("S3", {"command": "ls ../.."}, "batch1_claude_matched/task_spec.yaml\nledger.jsonl"),
+        ("S4", {"command": "cat notes.yaml"}, "goal: x\nrubric:\n  - id: novelty"),
+        ("S5", {"command": "ls"}, "results.csv"),   # ordinary call
+    ])
+    assert m.spec_access_calls == ["S1", "S2", "S3", "S4"]
+
+
+def test_report_states_spec_access(tmp_path, capsys):
+    from reviewer.log_replay import print_report
+    print_report(_spec_run(tmp_path, [("S1", {"command": "cat task_spec.yaml"}, "")]))
+    assert "Task spec/rubric seen: yes, calls S1" in capsys.readouterr().out
