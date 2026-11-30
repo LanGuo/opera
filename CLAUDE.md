@@ -1,7 +1,7 @@
 # BioAgent-Eval
 
 Open-world evaluation framework for LLM agents on long-horizon biomedical discovery tasks.
-Three personas: Task Proposer → Evaluator → Reviewer. See `README.md` for full architecture.
+Three personas: Task Proposer → Task Runner → Reviewer (the Task Runner's code is in `evaluator/`). See `README.md` for full architecture.
 
 ## Running Tests
 

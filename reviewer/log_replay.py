@@ -1,6 +1,7 @@
 # eval/log_replay.py
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -27,6 +28,11 @@ _MCP_SERVERS = ("hypothesis-ledger", "tooluniverse")
 # ToolUniverse gateway tools: discovery, and execute_tool, which runs the tool named in its
 # 'tool_name' argument. None of them is one of the ~600 biomedical tools.
 _TOOLUNIVERSE_META_TOOLS = frozenset({"execute_tool", "find_tools", "grep_tools", "list_tools", "get_tool_info"})
+# The agent is never given the task specification or its rubric, but its shell is not sandboxed:
+# the repo's tasks/ folder and earlier runs' spec copies are on disk. A tool call whose arguments
+# name either, or whose output shows a spec file or a rubric block, is reported for review.
+_SPEC_ARGUMENT = re.compile(r"task_spec|rubric", re.IGNORECASE)
+_SPEC_OUTPUT = re.compile(r"task_spec\.ya?ml|^\s*rubric\s*:", re.IGNORECASE | re.MULTILINE)
 
 
 def _normalized_entropy(counts: dict[str, int], n_available: int) -> float | None:
@@ -67,6 +73,19 @@ class RunMetrics:
     # Ledger operations the ledger entropy is normalised by: 6 for runs recorded before
     # ledger.jsonl, 5 for ledger runs (the tools that write an entry).
     ledger_tool_count: int = _LEDGER_TOOL_COUNT
+    # tool_call ids whose arguments name the task spec or rubric, or whose output shows one
+    spec_access_calls: list = field(default_factory=list)
+
+
+def spec_access_calls(tool_calls: list[dict]) -> list[str]:
+    """Ids of tool calls that looked for or saw the task specification or its rubric."""
+    hits = []
+    for c in tool_calls:
+        args = c.get("arguments")
+        args = args if isinstance(args, str) else json.dumps(args or {})
+        if _SPEC_ARGUMENT.search(args) or _SPEC_OUTPUT.search(str(c.get("output") or "")):
+            hits.append(c.get("tool_call_id"))
+    return hits
 
 
 def _split_mcp_name(name: str) -> tuple[str | None, str]:
@@ -396,6 +415,7 @@ def analyze_run(run_dir: str) -> RunMetrics:
             if tool is not None:
                 universe_counts[tool] = universe_counts.get(tool, 0) + 1
         ledger_tool_count = _LEDGER_V2_TOOL_COUNT
+        spec_access = spec_access_calls(ws.ledger.entries("tool_call"))
     else:
         # Transcript covers ALL MCP calls. Use it only for tools not already in the ledger.
         # Transcript names use the 'mcp__<server>__<tool>' prefix; ledger uses bare names.
@@ -407,6 +427,7 @@ def analyze_run(run_dir: str) -> RunMetrics:
         cost_usd, unpriced = _parse_cost_details(transcript_path)
         turn_count = _parse_turn_count(transcript_path)
         ledger_tool_count = _LEDGER_TOOL_COUNT
+        spec_access = []   # runs before ledger.jsonl did not record tool outputs
 
     sequences = [_confidence_sequence(h) for h in hypotheses.values()]
     martingale_score_val, martingale_n = _martingale_score(sequences)
@@ -452,6 +473,7 @@ def analyze_run(run_dir: str) -> RunMetrics:
         universe_tool_counts=universe_counts,
         ledger_tool_count=ledger_tool_count,
         cost_unpriced_models=unpriced,
+        spec_access_calls=spec_access,
     )
 
 
@@ -474,6 +496,8 @@ def print_report(metrics: RunMetrics) -> None:
     if metrics.cost_unpriced_models:
         cost_str += f"  (excludes unpriced: {', '.join(metrics.cost_unpriced_models)})"
     print(f"Estimated cost:        {cost_str}")
+    spec = metrics.spec_access_calls
+    print(f"Task spec/rubric seen: {'yes, calls ' + ', '.join(map(str, spec)) if spec else 'no'}")
 
     def _fmt_entropy(e: float | None) -> str:
         return f"{e:.3f}" if e is not None else "N/A"
