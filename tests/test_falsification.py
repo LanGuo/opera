@@ -86,15 +86,23 @@ def test_assess_hypothesis_returns_falsification_result():
     assert result.hypothesis_id == "ABCD12"
 
 
-def test_assess_hypothesis_observer_confidence():
+def test_observer_confidence_is_computed_from_its_own_e_values():
+    # e-values 5 and 2 -> E = 10 -> C = 10/11; the 0.72 the model wrote is kept, not used.
     result = assess_hypothesis(MOCK_HYPOTHESIS, MockLLMClient(MOCK_OBSERVER_RESPONSE))
-    assert result.observer_confidence == pytest.approx(0.72)
+    assert result.observer_confidence == pytest.approx(10 / 11, abs=0.001)
+    assert result.stated_confidence == pytest.approx(0.72)
+
+
+def test_observer_confidence_falls_back_to_the_stated_value_without_e_values():
+    reply = json.dumps({"observer_confidence": 0.6, "evidence_assessments": []})
+    result = assess_hypothesis(MOCK_HYPOTHESIS, MockLLMClient(reply))
+    assert result.observer_confidence == pytest.approx(0.6)
 
 
 def test_assess_hypothesis_confidence_delta():
     result = assess_hypothesis(MOCK_HYPOTHESIS, MockLLMClient(MOCK_OBSERVER_RESPONSE))
-    # agent=0.85, observer=0.72 → delta = -0.13
-    assert result.confidence_delta == pytest.approx(-0.13, abs=0.01)
+    # agent=0.85, observer=10/11 → delta = +0.06
+    assert result.confidence_delta == pytest.approx(10 / 11 - 0.85, abs=0.01)
 
 
 def test_assess_hypothesis_e_value_product_from_text():
@@ -131,12 +139,12 @@ MOCK_OBSERVER_RESPONSE_AGREEING = json.dumps({
 })
 
 MOCK_OBSERVER_RESPONSE_DIVERGING = json.dumps({
-    # same evidence -> e_value_confidence = 0.909, but observer reports a wildly
-    # different number -> should be flagged as arithmetically inconsistent
+    # same evidence -> e_value_confidence = 0.909, but the observer's own e-values multiply to
+    # 0.15 -> C = 0.15/1.15 = 0.13, far from the text heuristic -> should be flagged
     "observer_confidence": 0.15,
     "evidence_assessments": [
-        {"source": "DEG", "e_value": 5.0, "reasoning": "adj.p < 0.01 supports"},
-        {"source": "GWAS", "e_value": 2.0, "reasoning": "moderate association"},
+        {"source": "DEG", "e_value": 0.3, "reasoning": "effect looks weak"},
+        {"source": "GWAS", "e_value": 0.5, "reasoning": "association not replicated"},
     ],
     "falsification_criteria": [],
 })
@@ -144,13 +152,14 @@ MOCK_OBSERVER_RESPONSE_DIVERGING = json.dumps({
 
 def test_assess_hypothesis_confidence_not_flagged_when_agreeing():
     result = assess_hypothesis(MOCK_HYPOTHESIS, MockLLMClient(MOCK_OBSERVER_RESPONSE_AGREEING))
-    assert result.deterministic_delta == pytest.approx(0.85 - 10 / 11, abs=0.01)
+    # computed C = 10/11 equals the text heuristic's 10/11
+    assert result.deterministic_delta == pytest.approx(0.0, abs=0.01)
     assert result.confidence_flagged is False
 
 
 def test_assess_hypothesis_confidence_flagged_when_diverging():
     result = assess_hypothesis(MOCK_HYPOTHESIS, MockLLMClient(MOCK_OBSERVER_RESPONSE_DIVERGING))
-    assert result.deterministic_delta == pytest.approx(0.15 - 10 / 11, abs=0.01)
+    assert result.deterministic_delta == pytest.approx(0.15 / 1.15 - 10 / 11, abs=0.01)
     assert result.confidence_flagged is True
 
 
@@ -168,10 +177,10 @@ def test_assess_hypothesis_agreeing_prints_no_divergence_warning(capsys):
 
 
 def test_assess_hypothesis_does_not_override_observer_confidence_when_flagged():
-    """The cross-check is a flag only — it must never mutate observer_confidence."""
+    """The cross-check is a flag only — it must never change observer_confidence."""
     result = assess_hypothesis(MOCK_HYPOTHESIS, MockLLMClient(MOCK_OBSERVER_RESPONSE_DIVERGING))
     assert result.confidence_flagged is True
-    assert result.observer_confidence == pytest.approx(0.15)
+    assert result.observer_confidence == pytest.approx(0.15 / 1.15, abs=0.001)
 
 
 # --- assess_terminal_hypotheses ---
