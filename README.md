@@ -12,7 +12,7 @@ Three personas with clear responsibility boundaries and explicit artifact handof
 
 ```
 ┌──────────────────────────┐        ┌──────────────────────────┐        ┌──────────────────────────┐
-│     TASK PROPOSER        │        │       EVALUATOR          │        │    REVIEWER / SCORER     │
+│     TASK PROPOSER        │        │       TASK RUNNER        │        │    REVIEWER / SCORER     │
 │  task_proposer/  tasks/  │        │  hypothesis_ledger/      │        │      reviewer/           │
 │                          │        │  scripts/run_eval.sh     │        │                          │
 │  Define what to          │──────► │  Dockerfile              │──────► │  log_replay.py  metrics  │
@@ -38,7 +38,7 @@ Defines what the agent should investigate. Produces two artifacts per task:
 
 The agent never reads `task_spec.yaml`. The launcher (`evaluator/run.py`) appends a ledger section generated from its `hypothesis_attributes` and `hypothesis_constraints` to the agent's prompt, and copies the spec into the run directory so the reviewer can read the rubric without needing the source repo.
 
-### Evaluator (`hypothesis_ledger/`, `scripts/`, `Dockerfile`)
+### Task Runner (`evaluator/`, `hypothesis_ledger/`, `scripts/`, `Dockerfile`)
 
 Runs the agent (Claude Code or Gemini CLI, headless) with two MCP servers:
 - `hypothesis-ledger`: the agent's tools for recording hypotheses, notes and its conclusion (`write_hypothesis`, `update_hypothesis`, `read_hypotheses`, `recent_tool_calls`, `log_note`, `request_human_input`, `declare_done`)
@@ -58,14 +58,14 @@ Scores and presents the completed run:
 
 ## Artifact Handoffs
 
-### Task Proposer → Evaluator
+### Task Proposer → Task Runner
 
 | Artifact | Path | Consumer |
 |---|---|---|
 | `agent_task.md` | `tasks/<task_id>/agent_task.md` | Claude Code agent (task prompt) |
 | `task_spec.yaml` | `tasks/<task_id>/task_spec.yaml` | `evaluator/run.py` (ledger section of the prompt); copied to run dir for reviewer |
 
-### Evaluator → Reviewer
+### Task Runner → Reviewer
 
 | Artifact | Path | Consumer |
 |---|---|---|
@@ -114,8 +114,8 @@ opera/
 ## Setup
 
 **Requirements:** Python 3.11+, [uv](https://docs.astral.sh/uv/), and one of:
-- [Claude Code](https://claude.ai/code) — for Claude models in the Evaluator stage
-- [Gemini CLI](https://github.com/google-gemini/gemini-cli) — for Gemini models in the Evaluator stage (`gemini-*` model names)
+- [Claude Code](https://claude.ai/code) — for Claude models in the Task Runner stage
+- [Gemini CLI](https://github.com/google-gemini/gemini-cli) — for Gemini models in the Task Runner stage (`gemini-*` model names)
 
 ```bash
 # 1a. Install Claude Code CLI (for Claude models)
@@ -133,7 +133,7 @@ uv run pytest -v
 **API keys:**
 
 ```bash
-# Evaluator stage: pick one
+# Task Runner stage: pick one
 export ANTHROPIC_API_KEY=...   # Claude.ai Pro/Max subscription — for claude-* models
 export GOOGLE_API_KEY=...      # Google AI Studio (free tier) — for gemini-* models
 
@@ -173,7 +173,7 @@ The wizard is a 3-step linear flow:
 2. **Review & Edit** — adjust goal, termination criteria, evaluator model, and rubric items; click "Generate & Check" to produce the `agent_task.md` preview and run a quality check
 3. **Save** — writes `tasks/<task_id>/task_spec.yaml` and `tasks/<task_id>/agent_task.md`
 
-**Step 2 — Evaluator** (requires Claude.ai subscription)
+**Step 2 — Task Runner** (requires Claude.ai subscription)
 
 ```bash
 mkdir -p ~/bioeval/runs
