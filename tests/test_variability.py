@@ -131,7 +131,9 @@ def test_run_repeats_observer_only(run_dir, tmp_path):
                 components=("observer",))
     recs = load_records(out)
     assert len(recs) == 2 and all(r["component"] == "observer" for r in recs)
-    assert recs[0]["result"][0]["observer_confidence"] == pytest.approx(0.7)
+    # one e-value of 2 -> C = 2/3, computed from the e-values; the stated 0.7 is kept alongside
+    assert recs[0]["result"][0]["observer_confidence"] == pytest.approx(2 / 3, abs=0.001)
+    assert recs[0]["result"][0]["stated_confidence"] == pytest.approx(0.7)
 
 
 # --- helpers ---

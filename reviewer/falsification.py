@@ -99,6 +99,9 @@ class FalsificationResult:
     aggregation_inconsistent: bool = False
     # True when the observer's response couldn't be parsed and observer_confidence is the 0.5 fallback.
     parse_failed: bool = False
+    # The confidence the model wrote itself. Kept for diagnosis only: models often write a habitual
+    # value (e.g. 0.72) instead of combining their e-values, so observer_confidence is computed.
+    stated_confidence: float | None = None
 
 
 def _evidence_text(item) -> str:
@@ -241,7 +244,15 @@ def _observe(h_id: str, agent_conf, system: str, user: str, e_product: float,
         for a in parsed.get("evidence_assessments", [])
     ]
 
-    observer_conf = float(parsed.get("observer_confidence", 0.5))
+    stated_conf = float(parsed.get("observer_confidence", 0.5))
+    # observer_confidence is computed from the model's own per-item e-values (E = prod(e_i),
+    # C = E/(1+E)) rather than taken from the number it wrote; without a per-item breakdown,
+    # the stated number is all there is.
+    if assessments:
+        llm_e_product, llm_recomputed_conf = _recompute_confidence_from_assessments(assessments)
+    else:
+        llm_e_product, llm_recomputed_conf = 1.0, stated_conf
+    observer_conf = llm_recomputed_conf
     delta = round(observer_conf - (agent_conf if agent_conf is not None else 0.5), 3)
 
     # Sanity-check the LLM's self-reported observer_conf against the independently
@@ -265,11 +276,9 @@ def _observe(h_id: str, agent_conf, system: str, user: str, e_product: float,
     # when the model returned no per-item breakdown to check against — that's a
     # missing-data case, not an arithmetic inconsistency.
     if assessments:
-        llm_e_product, llm_recomputed_conf = _recompute_confidence_from_assessments(assessments)
-        agg_delta = round(observer_conf - llm_recomputed_conf, 3)
+        agg_delta = round(stated_conf - llm_recomputed_conf, 3)
         agg_inconsistent = abs(agg_delta) > _AGGREGATION_TOLERANCE
     else:
-        llm_e_product, llm_recomputed_conf = 1.0, 0.5
         agg_delta = 0.0
         agg_inconsistent = False
     if agg_inconsistent:
@@ -277,7 +286,7 @@ def _observe(h_id: str, agent_conf, system: str, user: str, e_product: float,
         print(
             f"  [falsification] WARNING: observer's reported confidence is arithmetically "
             f"inconsistent with its own stated e-values for {h_id} "
-            f"(reported={observer_conf:.2f}, recomputed-from-own-e-values={llm_recomputed_conf:.2f}, "
+            f"(reported={stated_conf:.2f}, recomputed-from-own-e-values={llm_recomputed_conf:.2f}, "
             f"delta={agg_delta:+.2f})",
             file=sys.stderr,
         )
@@ -297,6 +306,7 @@ def _observe(h_id: str, agent_conf, system: str, user: str, e_product: float,
         llm_recomputed_confidence=round(llm_recomputed_conf, 3),
         aggregation_delta=agg_delta,
         aggregation_inconsistent=agg_inconsistent,
+        stated_confidence=round(stated_conf, 3),
     )
 
 
